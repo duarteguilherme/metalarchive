@@ -1,0 +1,15 @@
+.env
+.env-docker
+telegram_token.txt
+telegram_api_id.txt
+telegram_api_hash.txt
+telegram_phone.txt
+
+.session
+
+.git
+__pycache__/
+*.pyc
+*.pyo
+*.db
+secrets/
