@@ -8,7 +8,7 @@ import SubscriberLabel from "../components/SubscriberLabel";
 import { SMMetricsClient } from "@/client/SMMetricsClient";
 import Spinner from "../components/Spinner";
 import FreshnessWidget from "../components/FreshnessWidget";
-import LastPostWidget from "../components/LastPostWidget";
+import LastPostWidget, { LastPostStatWidget, useLastPost } from "../components/LastPostWidget";
 
 // Same cadence as the other pages: data only changes with the ~15min scrape.
 const REFRESH_INTERVAL_MS = 60_000;
@@ -62,6 +62,7 @@ export default function SummaryPage(props: BasePageProperties) {
   const [data, setData] = useState<Summary | null>(null);
 
   const client = props.metricsClient;
+  const lastPost = useLastPost(client);
 
   useEffect(() => {
     setData(null);
@@ -80,7 +81,10 @@ export default function SummaryPage(props: BasePageProperties) {
       <h1 className="text-2xl font-bold mb-4">Summary</h1>
       <div className="flex flex-wrap gap-2 mb-3">
         <FreshnessWidget client={client} />
-        <LastPostWidget client={client} />
+        <LastPostWidget lastPost={lastPost} />
+        <LastPostStatWidget title="Last post views" field="views" lastPost={lastPost} />
+        <LastPostStatWidget title="Last post comments" field="comments" lastPost={lastPost} />
+        <LastPostStatWidget title="Last post likes" field="reactions" lastPost={lastPost} />
       </div>
       <PeriodSelector value={period} onChange={setPeriod} />
 
