@@ -129,6 +129,9 @@ export interface LastPost {
     views: number | null;
     reactions: number | null;
     comments: number | null;
+    views_change: number | null;
+    reactions_change: number | null;
+    comments_change: number | null;
 }
 
 export interface Freshness {

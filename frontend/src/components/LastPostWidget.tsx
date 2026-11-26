@@ -4,6 +4,7 @@ import { Card } from "./ui/card";
 import { SMMetricsClient } from "@/client/SMMetricsClient";
 import { LastPost } from "@/dto/BackendDataTypes";
 import { formatRelativeTime } from "@/utils/relativeTime";
+import { changeColor, formatChange } from "@/utils/change";
 
 const REFRESH_INTERVAL_MS = 30_000;
 const DAY_MS = 24 * 3600 * 1000;
@@ -15,16 +16,16 @@ function ageColor(elapsedMs: number): string {
   return "text-red-700";
 }
 
-export function useLastPost(client: SMMetricsClient): LastPost | null {
+export function useLastPost(client: SMMetricsClient, period: string): LastPost | null {
   const [lastPost, setLastPost] = useState<LastPost | null>(null);
   useEffect(() => {
-    const load = () => client.getLastPost().then(setLastPost);
+    const load = () => client.getLastPost(period).then(setLastPost);
     load();
     const id = setInterval(() => {
       if (document.visibilityState === "visible") load();
     }, REFRESH_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [client]);
+  }, [client, period]);
   return lastPost;
 }
 
@@ -38,13 +39,19 @@ export function LastPostStatWidget({
   lastPost: LastPost | null;
 }) {
   const value = lastPost?.[field];
+  const change = lastPost?.[`${field}_change`];
   if (value === null || value === undefined) return null;
   return (
     <Card className="shadow-sm px-3 py-2">
       <div className="text-xs text-gray-500">{title}</div>
-      <Link to={`/posts/${lastPost!.post_id}`} className="text-xl font-bold leading-tight hover:underline">
-        {value.toLocaleString()}
-      </Link>
+      <div className="flex items-baseline gap-2">
+        <Link to={`/posts/${lastPost!.post_id}`} className="text-xl font-bold leading-tight hover:underline">
+          {value.toLocaleString()}
+        </Link>
+        {change !== null && change !== undefined && (
+          <span className={`text-sm ${changeColor(change)}`}>{formatChange(change)}</span>
+        )}
+      </div>
     </Card>
   );
 }
