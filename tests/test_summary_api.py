@@ -100,11 +100,25 @@ def test_last_post_is_most_recently_published(client, db_session):
         "views": 50,
         "reactions": 7,
         "comments": 3,
+        "views_change": 40,
+        "reactions_change": 6,
+        "comments_change": 3,
     }
+
+
+def test_last_post_change_is_none_without_reference_run(client, db_session):
+    db_session.add(Post(id=1, text="Only"))
+    db_session.add(BatchRun(id=1, timestamp=datetime(2026, 1, 10)))
+    db_session.add(PostMetric(post_id=1, run_id=1, timestamp=datetime(2026, 1, 9), views=5, reactions=1, comments=0))
+    db_session.commit()
+    body = client.get("/api/reports/last-post?period=weekly").json()
+    assert body["views"] == 5
+    assert body["views_change"] is None
 
 
 def test_last_post_without_posts(client, db_session):
     assert client.get("/api/reports/last-post").json() == {
         "post_id": None, "title": None, "published_at": None,
         "views": None, "reactions": None, "comments": None,
+        "views_change": None, "reactions_change": None, "comments_change": None,
     }

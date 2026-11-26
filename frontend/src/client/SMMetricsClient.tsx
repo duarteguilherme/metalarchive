@@ -60,9 +60,9 @@ export class SMMetricsClient {
         return result.data;
     }
 
-    async getLastPost(): Promise<LastPost> {
+    async getLastPost(period: string): Promise<LastPost> {
         const result = await axios
-            .get<{ data: LastPost }>(`${this.baseUrl}/api/reports/last-post`, CONFIG);
+            .get<{ data: LastPost }>(`${this.baseUrl}/api/reports/last-post?period=${period}`, CONFIG);
         return result.data;
     }
 

@@ -94,8 +94,25 @@ def get_freshness(db: Session = Depends(get_db)):
     return {"as_of": _as_utc(latest) if latest else None}
 
 
+PERIOD_TO_DAYS = {"daily": 1, "weekly": 7, "monthly": 30}
+
+
+def _reference_run(db: Session, latest: BatchRun, period: str):
+    """The earlier batch run a period's changes are measured against."""
+    if period == "default":
+        return previous_run(db, latest)
+    # Anchored on the latest run rather than wall-clock "now", so a stale
+    # scraper still yields a report for the window ending at its last data.
+    return (
+        db.query(BatchRun)
+        .filter(BatchRun.timestamp <= latest.timestamp - timedelta(days=PERIOD_TO_DAYS.get(period, 1)))
+        .order_by(BatchRun.timestamp.desc())
+        .first()
+    )
+
+
 @router.get("/last-post")
-def get_last_post(db: Session = Depends(get_db)):
+def get_last_post(period: str = "daily", db: Session = Depends(get_db)):
     # A post's publication time is its earliest PostMetric.timestamp (the
     # Telegram message date, repeated on every batch's row).
     published = (
@@ -108,6 +125,7 @@ def get_last_post(db: Session = Depends(get_db)):
         return {
             "post_id": None, "title": None, "published_at": None,
             "views": None, "reactions": None, "comments": None,
+            "views_change": None, "reactions_change": None, "comments_change": None,
         }
     title = db.query(PostHeader.title).filter(PostHeader.post_id == published.post_id).scalar()
     # Metrics are per-batch snapshots; the newest one is the current count.
@@ -117,17 +135,31 @@ def get_last_post(db: Session = Depends(get_db)):
         .order_by(PostMetric.run_id.desc())
         .first()
     )
-    return {
+    result = {
         "post_id": published.post_id,
         "title": title,
         "published_at": _as_utc(published.published_at),
         "views": latest.views or 0,
         "reactions": latest.reactions or 0,
         "comments": latest.comments or 0,
+        "views_change": None,
+        "reactions_change": None,
+        "comments_change": None,
     }
 
-
-PERIOD_TO_DAYS = {"daily": 1, "weekly": 7, "monthly": 30}
+    # Change over the period, like the summary cards. A post with no snapshot
+    # in the reference run was published after it, so it started from zero.
+    latest = latest_run(db)
+    reference = _reference_run(db, latest, period)
+    if reference is not None:
+        before = (
+            db.query(PostMetric.views, PostMetric.reactions, PostMetric.comments)
+            .filter(PostMetric.post_id == published.post_id, PostMetric.run_id == reference.id)
+            .first()
+        )
+        for field in ("views", "reactions", "comments"):
+            result[f"{field}_change"] = result[field] - ((getattr(before, field) or 0) if before else 0)
+    return result
 
 
 def _metric_totals(db: Session, run_id: int) -> dict:
@@ -149,17 +181,7 @@ def get_summary(
     if latest is None:
         return {"period": period, "available": False}
 
-    if period == "default":
-        reference = previous_run(db, latest)
-    else:
-        # Anchored on the latest run rather than wall-clock "now", so a stale
-        # scraper still yields a report for the window ending at its last data.
-        reference = (
-            db.query(BatchRun)
-            .filter(BatchRun.timestamp <= latest.timestamp - timedelta(days=PERIOD_TO_DAYS.get(period, 1)))
-            .order_by(BatchRun.timestamp.desc())
-            .first()
-        )
+    reference = _reference_run(db, latest, period)
     if reference is None:
         return {"period": period, "available": False}
 
