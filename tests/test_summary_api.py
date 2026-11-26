@@ -83,10 +83,11 @@ def test_freshness_without_runs(client, db_session):
 
 def test_last_post_is_most_recently_published(client, db_session):
     db_session.add_all([Post(id=1, text="Older"), Post(id=2, text="Newest"), Post(id=3, text="Middle")])
-    db_session.add(BatchRun(id=1, timestamp=datetime(2026, 1, 10)))
+    db_session.add_all([BatchRun(id=1, timestamp=datetime(2026, 1, 10)), BatchRun(id=2, timestamp=datetime(2026, 1, 11))])
     db_session.add_all([
         PostMetric(post_id=1, run_id=1, timestamp=datetime(2026, 1, 1, 8, 0)),
-        PostMetric(post_id=2, run_id=1, timestamp=datetime(2026, 1, 9, 12, 30)),
+        PostMetric(post_id=2, run_id=1, timestamp=datetime(2026, 1, 9, 12, 30), views=10, reactions=1, comments=0),
+        PostMetric(post_id=2, run_id=2, timestamp=datetime(2026, 1, 9, 12, 30), views=50, reactions=7, comments=3),
         PostMetric(post_id=3, run_id=1, timestamp=datetime(2026, 1, 5, 8, 0)),
     ])
     db_session.add(PostHeader(post_id=2, title="Fresh title"))
@@ -96,8 +97,14 @@ def test_last_post_is_most_recently_published(client, db_session):
         "post_id": 2,
         "title": "Fresh title",
         "published_at": "2026-01-09T12:30:00+00:00",
+        "views": 50,
+        "reactions": 7,
+        "comments": 3,
     }
 
 
 def test_last_post_without_posts(client, db_session):
-    assert client.get("/api/reports/last-post").json() == {"post_id": None, "title": None, "published_at": None}
+    assert client.get("/api/reports/last-post").json() == {
+        "post_id": None, "title": None, "published_at": None,
+        "views": None, "reactions": None, "comments": None,
+    }

@@ -15,20 +15,47 @@ function ageColor(elapsedMs: number): string {
   return "text-red-700";
 }
 
-export default function LastPostWidget({ client }: { client: SMMetricsClient }) {
+export function useLastPost(client: SMMetricsClient): LastPost | null {
   const [lastPost, setLastPost] = useState<LastPost | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-
   useEffect(() => {
     const load = () => client.getLastPost().then(setLastPost);
     load();
-    // One timer drives both: re-fetch the post and re-render the relative age.
     const id = setInterval(() => {
-      setNow(Date.now());
       if (document.visibilityState === "visible") load();
     }, REFRESH_INTERVAL_MS);
     return () => clearInterval(id);
   }, [client]);
+  return lastPost;
+}
+
+export function LastPostStatWidget({
+  title,
+  field,
+  lastPost,
+}: {
+  title: string;
+  field: "views" | "reactions" | "comments";
+  lastPost: LastPost | null;
+}) {
+  const value = lastPost?.[field];
+  if (value === null || value === undefined) return null;
+  return (
+    <Card className="shadow-sm px-3 py-2">
+      <div className="text-xs text-gray-500">{title}</div>
+      <Link to={`/posts/${lastPost!.post_id}`} className="text-xl font-bold leading-tight hover:underline">
+        {value.toLocaleString()}
+      </Link>
+    </Card>
+  );
+}
+
+export default function LastPostWidget({ lastPost }: { lastPost: LastPost | null }) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), REFRESH_INTERVAL_MS);
+    return () => clearInterval(id);
+  }, []);
 
   if (!lastPost?.published_at) return null;
 

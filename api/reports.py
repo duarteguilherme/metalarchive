@@ -107,12 +107,25 @@ def get_last_post(db: Session = Depends(get_db)):
         .first()
     )
     if published is None:
-        return {"post_id": None, "title": None, "published_at": None}
+        return {
+            "post_id": None, "title": None, "published_at": None,
+            "views": None, "reactions": None, "comments": None,
+        }
     title = db.query(PostHeader.title).filter(PostHeader.post_id == published.post_id).scalar()
+    # Metrics are per-batch snapshots; the newest one is the current count.
+    latest = (
+        db.query(PostMetric.views, PostMetric.reactions, PostMetric.comments)
+        .filter(PostMetric.post_id == published.post_id)
+        .order_by(PostMetric.run_id.desc())
+        .first()
+    )
     return {
         "post_id": published.post_id,
         "title": title,
         "published_at": _as_utc(published.published_at),
+        "views": latest.views or 0,
+        "reactions": latest.reactions or 0,
+        "comments": latest.comments or 0,
     }
 
 
