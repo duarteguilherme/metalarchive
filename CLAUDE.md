@@ -66,7 +66,8 @@ Backend tests: `make test` runs the fast suite (pytest, against a throwaway Post
 - `models.py` — SQLAlchemy ORM models: `BatchRun` (one per scrape), `Post`/`PostHeader`/`PostTags`/`PostEmbedding` (content + AI-derived title/tags/embedding), `PostMetric` (per-batch views/reactions/comments time series, FK to both `Post` and `BatchRun`), `Subscriber` (per-batch subscriber snapshot, FK to `BatchRun`), `SubscriberLifecycleStint` (materialized join/leave stints, see data flow step 6 above).
 - `db_sync.py` / `db_async.py` — two separate engines/sessionmakers, from `SYNC_DATABASE_URL` and `DATABASE_URL` respectively. Most of the app (FastAPI routes, `database_saver`) uses the **sync** engine; async is set up for alembic migrations. Don't assume they point at the same driver string.
 - `db/session.py` — the FastAPI `Depends(get_db)` dependency, built on the sync `SessionLocal`.
-- Metrics are stored as **per-batch snapshots**, not deltas — "diffs" (daily/weekly/monthly digest, new/removed subscribers) are computed on read by joining a post/subscriber against two different `BatchRun` ids (see `daily_digest.py` and `api/reports.py`). `BatchRun.id` ordering is treated as chronological.
+- **`BatchRun.id` is not chronological** once runs are pulled from other environments (see `docs/sync.md`): order and pick "latest"/"previous" via `storage_client/runs.py` (`(timestamp, id)`), never by `max(id)`/`order_by(id)`.
+- Metrics are stored as **per-batch snapshots**, not deltas — "diffs" (daily/weekly/monthly digest, new/removed subscribers) are computed on read by joining a post/subscriber against two different `BatchRun` ids (see `daily_digest.py` and `api/reports.py`). 
 
 **API (`api/`)**, all mounted under `/api/<name>` in `backend.py`:
 - `updater.py` — triggers scrape (`/update`) and re-runs AI tagging/titling/embeddings/subscriber-lifecycle over all stored data (`/update_tags`, `/update_titles`, `/update_embeddings`, `/update_subscriber_lifecycle`).

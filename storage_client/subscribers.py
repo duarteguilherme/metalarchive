@@ -11,6 +11,7 @@ from storage_client.db_sync import SessionLocal, engine
 # from storage_client.models import SessionLocal, Subscriber, engine, BatchRun
 from environment.media import MEDIA_URL_PREFIX
 from storage_client.models import Subscriber, BatchRun, SubscriberLifecycleStint, SubscriberPhoto
+from storage_client.runs import at_or_after
 from storage_client.utils import coerce_string
 
 
@@ -128,16 +129,16 @@ def attach_photo_urls(session, entries):
 
 def get_subscriber_changes(session, start, end):
     seed_run = (
-        session.query(BatchRun.id)
+        session.query(BatchRun.id, BatchRun.timestamp)
         .filter(BatchRun.timestamp <= start)
-        .order_by(BatchRun.timestamp.desc())
+        .order_by(BatchRun.timestamp.desc(), BatchRun.id.desc())
         .first()
     )
 
     runs_query = session.query(BatchRun.id, BatchRun.timestamp).filter(BatchRun.timestamp <= end)
     if seed_run is not None:
-        runs_query = runs_query.filter(BatchRun.id >= seed_run.id)
-    runs = runs_query.order_by(BatchRun.id).all()
+        runs_query = runs_query.filter(at_or_after(seed_run))
+    runs = runs_query.order_by(BatchRun.timestamp, BatchRun.id).all()
 
     if len(runs) < 2:
         return {"new": [], "removed": []}
@@ -204,17 +205,18 @@ def get_subscriber_changes(session, start, end):
 # ordered by (user_id, run_id) would need a full-table sort with no index
 # to back it, since it also needs the non-indexed name columns.
 def get_subscriber_lifecycles(session):
-    runs = session.query(BatchRun.id, BatchRun.timestamp).order_by(BatchRun.id).all()
+    runs = session.query(BatchRun.id, BatchRun.timestamp).order_by(BatchRun.timestamp, BatchRun.id).all()
     if not runs:
         return {"past": [], "current": []}
+    # Position of each run in chronological order (ids are not chronological
+    # once runs from other environments are merged in, see storage_client/runs.py).
+    run_rank = {run.id: rank for rank, run in enumerate(runs)}
 
-    # BatchRun.id ordering is assumed chronological elsewhere in this codebase,
-    # but at least one row has a corrupted timestamp that duplicates an
-    # earlier batch's exactly, breaking that assumption. Walking it in id
-    # order would pair it with the wrong neighbor and produce a nonsensical
-    # (even negative) duration. Drop any run whose timestamp doesn't strictly
-    # increase over everything before it in id order, rather than guess at
-    # its true time.
+    # At least one row has a corrupted timestamp that duplicates an earlier
+    # batch's exactly. Walking it would pair it with the wrong neighbor and
+    # produce a nonsensical duration. Drop any run whose timestamp doesn't
+    # strictly increase over everything before it, rather than guess at its
+    # true time.
     max_timestamp_seen = None
     monotonic_runs = []
     for run in runs:
@@ -237,7 +239,7 @@ def get_subscriber_lifecycles(session):
     last_seen_run_id = {}
     for run_id, user_id in presence_rows:
         by_run[run_id].add(user_id)
-        if run_id > last_seen_run_id.get(user_id, -1):
+        if user_id not in last_seen_run_id or run_rank[run_id] > run_rank[last_seen_run_id[user_id]]:
             last_seen_run_id[user_id] = run_id
 
     # Some batch runs recorded zero subscribers - a failed/incomplete Telegram

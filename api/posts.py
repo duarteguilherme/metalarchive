@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session, aliased
 
 from db.session import get_db
 from storage_client.models import Post, PostMetric, BatchRun, PostTags, PostHeader, PostEmbedding
+from storage_client.runs import latest_run
 from storage_client.posts import hydrate_posts
 
 router = APIRouter()
@@ -56,7 +57,8 @@ def get_all_posts(
     tag: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
-    latest_run_id = db.query(func.max(BatchRun.id)).scalar()
+    latest = latest_run(db)
+    latest_run_id = latest.id if latest else None
 
     pm = aliased(PostMetric)
     query = (
@@ -111,7 +113,7 @@ def get_post_metrics(id: int,
     ).join(
         br, br.id == pm.run_id
     ).filter(pm.post_id == id
-    ).order_by(pm.run_id))
+    ).order_by(br.timestamp, pm.run_id))
 
     return convert_data_to_json(query)
 

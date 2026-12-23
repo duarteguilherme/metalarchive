@@ -2,7 +2,7 @@ import os
 
 from dotenv import load_dotenv
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import create_engine, Column, Integer, String, DateTime, BigInteger, ForeignKey, Double
+from sqlalchemy import create_engine, Column, Integer, String, DateTime, BigInteger, ForeignKey, Double, UniqueConstraint
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 from datetime import datetime
 
@@ -22,6 +22,14 @@ class BatchRun(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     timestamp = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
+    # Which environment scraped this run. NULL = this environment's own scrape;
+    # otherwise the configured name of the peer it was pulled from (docs/sync.md).
+    origin = Column(String, nullable=True)
+    # The run's id in its origin environment; with `origin` it makes re-pulling idempotent.
+    source_run_id = Column(Integer, nullable=True)
+
+    __table_args__ = (UniqueConstraint("origin", "source_run_id", name="uq_batch_runs_origin_source_run"),)
+
     # relationships
     posts = relationship("PostMetric", back_populates="batch_run")
     subscribers = relationship("Subscriber", back_populates="batch_run")
@@ -32,6 +40,8 @@ class Post(Base):
     id = Column(Integer, primary_key=True)
     text = Column(String)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    # last edit time: conflict resolution and the incremental sync cursor (docs/sync.md)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
 # todo: move into Post itself, handle updates
@@ -41,6 +51,7 @@ class PostHeader(Base):
     post_id = Column(Integer, ForeignKey("posts.id"), index=True)
     title = Column(String)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     post = relationship("Post")
 
 
@@ -51,6 +62,7 @@ class PostTags(Base):
     name = Column(String)
     probability = Column(Double)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     post = relationship("Post")
 
 
@@ -130,3 +142,13 @@ class SubscriberLifecycleStint(Base):
 
     # # Create tables
     # Base.metadata.create_all(engine)
+
+
+class SyncCursor(Base):
+    """Incremental-sync progress: for each (peer environment, stream), the newest
+    source timestamp already pulled from that peer. Stored on the pulling side."""
+    __tablename__ = "sync_cursors"
+    peer = Column(String, primary_key=True)
+    stream = Column(String, primary_key=True)
+    cursor = Column(DateTime, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
