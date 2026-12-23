@@ -26,3 +26,5 @@ logs/
 media/
 
 *.log
+.env.prod
+backups/

@@ -1,0 +1,147 @@
+# Production stack. Run on the VPS with:
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
+# See docs/production.md. Only caddy publishes public ports; db and grafana are
+# bound to 127.0.0.1 so they are reachable only through an SSH tunnel.
+
+name: metalarchive
+
+networks:
+  appnet:
+  monitoring:
+
+volumes:
+  pgdata:
+  media:
+  logs:
+  caddy_data:
+  caddy_config:
+  prometheus_data:
+  grafana_data:
+
+x-backend-env: &backend-env
+  DB_USER: ${DB_USER}
+  DB_PASSWORD: ${DB_PASSWORD}
+  DB_NAME: ${DB_NAME}
+  SYNC_DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@db:5432/${DB_NAME}
+  DATABASE_URL: postgresql+asyncpg://${DB_USER}:${DB_PASSWORD}@db:5432/${DB_NAME}
+  TELEGRAM_API_ID: ${TELEGRAM_API_ID}
+  TELEGRAM_API_HASH: ${TELEGRAM_API_HASH}
+  TELEGRAM_PHONE: ${TELEGRAM_PHONE}
+  CHANNEL_NAME: ${CHANNEL_NAME}
+  ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+  CORS_ALLOW_ORIGINS: https://${DOMAIN}
+
+services:
+  db:
+    # Same TimescaleDB version as local dev (includes pgvector). Pinned so an
+    # image pull can't silently change the Postgres/extension version.
+    image: timescale/timescaledb:2.22.0-pg15
+    restart: unless-stopped
+    networks: [appnet]
+    ports:
+      - "127.0.0.1:5432:5432" # SSH-tunnel only; used by the dev<->prod sync
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    image: ghcr.io/wtain/metalarchive-backend:${IMAGE_TAG:-latest}
+    command: ["python", "-m", "db.migrate"]
+    restart: "no"
+    networks: [appnet]
+    environment: *backend-env
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    image: ghcr.io/wtain/metalarchive-backend:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    networks: [appnet, monitoring]
+    environment: *backend-env
+    volumes:
+      - logs:/var/log/app
+      - media:/var/lib/app/media
+      # Encrypted Telegram session (prod's own session, see docs/production.md)
+      - ./secrets:/var/lib/telegram:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  frontend:
+    image: ghcr.io/wtain/metalarchive-frontend:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    networks: [appnet]
+    environment:
+      # Empty = same origin (Caddy routes /api and /media to the backend)
+      API_BASE_URL: ${API_BASE_URL:-}
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    networks: [appnet]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [frontend, backend]
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    networks: [monitoring]
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=60d"
+      - "--storage.tsdb.wal-compression"
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    restart: unless-stopped
+    networks: [monitoring]
+    ports:
+      - "127.0.0.1:3000:3000" # SSH-tunnel only: ssh -L 3000:localhost:3000 <host>
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on: [prometheus]
+
+  backup:
+    image: postgres:15-alpine # pg_dump client matching the server's major version
+    restart: unless-stopped
+    networks: [appnet]
+    environment:
+      PGHOST: db
+      PGUSER: ${DB_USER}
+      PGPASSWORD: ${DB_PASSWORD}
+      PGDATABASE: ${DB_NAME}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - ./deploy/backup.sh:/backup.sh:ro
+      - ./backups:/backups
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    depends_on:
+      db:
+        condition: service_healthy

@@ -31,6 +31,10 @@ COPY environment/ ./environment/
 COPY synchronizer/ ./synchronizer/
 COPY telegram/ ./telegram/
 
+# Migrations (run by the `migrate` service in docker-compose.prod.yml)
+COPY alembic.ini .
+COPY alembic/ ./alembic/
+
 # Run script once when container starts
 # CMD ["python", "channel_stats.py"]
 EXPOSE 8001
