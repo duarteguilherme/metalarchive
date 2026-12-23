@@ -1,0 +1,17 @@
+# DOMAIN=localhost gives a locally-trusted internal cert, handy for a dry run.
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Operator-only endpoints must not be reachable from the internet:
+	# - /api/updater/* triggers scrapes and recomputes (unauthenticated in the app)
+	# - /metrics is scraped by prometheus over the internal network
+	# Trigger updates on the server instead, e.g.
+	#   docker compose exec backend curl -X POST localhost:8001/api/updater/update
+	@internal path /api/updater/* /metrics
+	respond @internal 404
+
+	@backend path /api/* /media/*
+	reverse_proxy @backend backend:8001
+
+	reverse_proxy frontend:80
+}
