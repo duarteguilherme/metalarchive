@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        # Plain timescaledb image has no pgvector; tests need the `vector` type.
+        image: pgvector/pgvector:pg15
+        env:
+          POSTGRES_USER: admin
+          POSTGRES_PASSWORD: admin
+          POSTGRES_DB: telegram_metrics
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U admin -d telegram_metrics"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SYNC_DATABASE_URL: postgresql+psycopg2://admin:admin@localhost:5432/telegram_metrics
+      DATABASE_URL: postgresql+asyncpg://admin:admin@localhost:5432/telegram_metrics
+      # environment/secrets.py reads these at import time
+      TELEGRAM_API_ID: "1"
+      TELEGRAM_API_HASH: ci
+      TELEGRAM_PHONE: "+10000000000"
+      CHANNEL_NAME: ci
+      ENCRYPTION_KEY: ci
+      # environment/media.py mkdirs this at import; the default under /var/lib isn't writable on runners
+      MEDIA_PATH: /tmp/metalarchive-media
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt pytest
+      - name: Enable pgvector in public schema
+        run: >-
+          PGPASSWORD=admin psql -h localhost -U admin -d telegram_metrics
+          -c "CREATE EXTENSION IF NOT EXISTS vector"
+      - name: Run tests
+        run: pytest tests/ -m "not integration"
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: backend
+            context: .
+          - name: frontend
+            context: ./frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to ghcr.io
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}-${{ matrix.name }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha
+            type=semver,pattern={{version}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
