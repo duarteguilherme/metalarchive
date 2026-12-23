@@ -37,6 +37,8 @@ jobs:
       TELEGRAM_PHONE: "+10000000000"
       CHANNEL_NAME: ci
       ENCRYPTION_KEY: ci
+      # environment/media.py mkdirs this at import; the default under /var/lib isn't writable on runners
+      MEDIA_PATH: /tmp/metalarchive-media
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
