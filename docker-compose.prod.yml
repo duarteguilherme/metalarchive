@@ -142,6 +142,9 @@ services:
       - ./deploy/backup.sh:/backup.sh:ro
       - ./backups:/backups
     entrypoint: ["/bin/sh", "/backup.sh"]
+    # Wait for the schema to be at head: the first dump runs immediately on
+    # start and would otherwise race the migration (seen in the rehearsal:
+    # the first backup came out at the pre-migration revision).
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
