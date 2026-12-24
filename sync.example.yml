@@ -1,0 +1,14 @@
+# Copy to sync.yml (git-ignored). ${VAR} is read from the environment.
+# Usage:  python -m sync pull prod --into dev --dry-run
+#         python -m sync pull dev --into prod         (needs the tunnel below)
+default_into: dev
+
+environments:
+  dev:
+    url: ${SYNC_DATABASE_URL}
+    media_path: ./media
+  prod:
+    # prod's database is only bound to 127.0.0.1 on the server: ssh -L 5433:localhost:5432 <host>
+    url: postgresql://metrics:${PROD_DB_PASSWORD}@localhost:5433/telegram_metrics
+    # where to fetch prod's media files from (public through Caddy), or media_path for a local copy
+    media_url: https://example.com/media

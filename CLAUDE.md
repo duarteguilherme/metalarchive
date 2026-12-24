@@ -10,6 +10,8 @@ The **active application** is: `backend.py` (FastAPI entrypoint) + `api/` + `sto
 
 ## Commands
 
+Syncing data between environments (dev <-> prod, incremental pulls): `python -m sync`, see **[docs/sync.md](docs/sync.md)**.
+
 Production (VPS, `docker-compose.prod.yml`, Caddy, ghcr images, backups) is documented in **[docs/production.md](docs/production.md)**.
 
 See **[docs/environments.md](docs/environments.md)** for the full picture of how to run this locally: the full docker-compose stack (production-like, rebuild-per-change) vs. hot-reload dev mode (`uvicorn --reload` + Vite dev server, db-only in docker). Quick reference:

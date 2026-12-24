@@ -56,3 +56,16 @@ def test_sync_cursor_is_keyed_by_peer_and_stream(db_session):
     db_session.commit()
 
     assert db_session.query(SyncCursor).count() == 3
+
+
+def test_scraper_style_bulk_update_also_bumps_updated_at(db_session):
+    # database_saver/posts.py updates edited post text via bulk_update_mappings
+    old = datetime(2026, 1, 1)
+    db_session.add(Post(id=1, text="before", created_at=old, updated_at=old))
+    db_session.commit()
+
+    db_session.bulk_update_mappings(Post, [{"id": 1, "text": "after"}])
+    db_session.commit()
+    db_session.expire_all()
+
+    assert db_session.get(Post, 1).updated_at > old
