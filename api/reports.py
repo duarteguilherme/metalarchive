@@ -9,6 +9,7 @@ from daily_digest import get_last_run, get_subscribers_diffs, get_post_diffs
 from db.session import get_db
 from storage_client.models import Post, PostHeader, PostMetric, BatchRun, Subscriber
 from storage_client.posts import hydrate_posts
+from storage_client.runs import latest_run, previous_run
 from storage_client.subscribers import get_subscriber_changes
 
 
@@ -42,12 +43,9 @@ def get_digest(
         reference = now - timedelta(days=days)
     latest_run_id = get_last_run(db, now)
     if period == "default":
-        reference_run_id = (
-            db.query(
-                func.max(BatchRun.id)
-            )
-            .filter(BatchRun.id < latest_run_id)
-        ).one()[0]
+        latest_for_digest = db.get(BatchRun, latest_run_id) if latest_run_id is not None else None
+        previous = previous_run(db, latest_for_digest) if latest_for_digest else None
+        reference_run_id = previous.id if previous else None
     else:
         reference_run_id = get_last_run(db, reference)
 
@@ -134,17 +132,12 @@ def get_summary(
     db: Session = Depends(get_db)
 ):
     """Consolidated report: current totals plus what changed over the period."""
-    latest = db.query(BatchRun).order_by(BatchRun.id.desc()).first()
+    latest = latest_run(db)
     if latest is None:
         return {"period": period, "available": False}
 
     if period == "default":
-        reference = (
-            db.query(BatchRun)
-            .filter(BatchRun.id < latest.id)
-            .order_by(BatchRun.id.desc())
-            .first()
-        )
+        reference = previous_run(db, latest)
     else:
         # Anchored on the latest run rather than wall-clock "now", so a stale
         # scraper still yields a report for the window ending at its last data.
@@ -199,7 +192,8 @@ def get_top_posts(
     count: int = 10,
     db: Session = Depends(get_db)
 ):
-    last_run_id = db.query(func.max(BatchRun.id)).one()[0]
+    last = latest_run(db)
+    last_run_id = last.id if last else None
 
     post = aliased(Post)
     post_metric = aliased(PostMetric)
