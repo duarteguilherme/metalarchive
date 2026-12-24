@@ -12,11 +12,12 @@ dc="docker compose --env-file .env.prod -f docker-compose.prod.yml"
 On your laptop, the same repo with `.env` loaded (`set -a; . ./.env; set +a`) and a `sync.yml` (copy of `sync.example.yml`).
 
 **Verification status.** The sync tool, the restore-and-swap procedure and the migration bootstrap were run against real data copies.
-The production stack itself (Caddy certificates, first start on a VPS) has not yet been run on a real host; steps that depend on that are marked *(not yet exercised)*.
+The full production compose stack was also rehearsed locally with the ghcr images (restore, migrate, Caddy with an internal certificate, Grafana/Prometheus, backup container, restore of its dump).
+What has not been run on a real host: public DNS and a Let's Encrypt certificate, a real Telegram scrape with the prod session, and off-host backups. Steps that depend on those are marked *(not yet exercised)*.
 
 Contents: [Health check](#health-check) · [First deploy](#first-deploy) · [Deploy a new version](#deploy-a-new-version) · [Trigger a scrape](#trigger-a-scrape-by-hand) ·
 [First sync: seed prod with dev history](#first-sync-seed-prod-with-dev-history) · [Routine sync](#routine-sync) · [Restore from a backup](#restore-from-a-backup) ·
-[Undo a sync](#undo-a-sync) · [Troubleshooting](#troubleshooting)
+[Restore drill](#restore-drill-rehearse-on-a-throwaway-instance) · [Undo a sync](#undo-a-sync) · [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -162,6 +163,45 @@ $dc restart db && $dc up -d
 Keep `${DB_NAME}_broken` until you are sure; drop it later with `DROP DATABASE ${DB_NAME}_broken`. A restore brings back the schema as of the dump; `migrate`
 upgrades it on the next `up` if the code is newer. After restoring, the sync cursors come back with it, so the next pull continues from that point and
 re-reads whatever the restore lost.
+
+## Restore drill (rehearse on a throwaway instance)
+
+Do this before relying on backups, and after any change to the backup or compose setup. It never touches the live database. Run it on a laptop or any
+machine with Docker; it was done this way on 2026-12-24 with a dev dump and with a dump written by the `backup` container.
+
+```bash
+# 1. a fresh instance of the production image, on a spare port
+docker run -d --name drill_db -e POSTGRES_USER=drill -e POSTGRES_PASSWORD=drill -e POSTGRES_DB=metalarchive \
+  -p 55434:5432 timescale/timescaledb:2.22.0-pg15
+until docker exec drill_db pg_isready -U drill -d metalarchive; do sleep 2; done; sleep 4   # the image restarts once during init
+
+# 2. restore the newest backup; --exit-on-error makes any problem fail loudly
+docker exec -i drill_db pg_restore -U drill -d metalarchive --no-owner --exit-on-error < backups/metrics_<timestamp>.dump
+
+# 3. the schema revision and row counts must match what you expect
+docker exec drill_db psql -U drill -d metalarchive -Atc "SELECT version_num FROM alembic_version; SELECT count(*) FROM batch_runs"
+```
+
+Then run the real backend against the restored copy and compare it with the live one (same URL paths, same bytes), with `SYNC_DATABASE_URL` and
+`DATABASE_URL` pointing at port 55434:
+
+```bash
+LOG_PATH=. uvicorn backend:app --port 8012 --env-file <env file for the drill>
+for p in /api/reports/freshness /api/reports/summary /api/posts/posts /api/reports/top \
+         '/api/subscribers/count-over-time?period=weekly' /api/subscribers/lifecycle; do
+  [ "$(curl -s "http://127.0.0.1:8012$p" | md5sum)" = "$(curl -s "https://$DOMAIN$p" | md5sum)" ] && echo "same $p" || echo "DIFFERS $p"
+done
+```
+
+Expect identical bodies except for data written after the dump (typically `freshness` and the latest points). Clean up with `docker rm -f drill_db`.
+
+Notes from the rehearsals:
+- `pytest` is **not** a restore check: the suite uses throwaway schemas and never reads the restored data. The API comparison is.
+- `pg_dump` prints "circular foreign-key constraints" warnings for TimescaleDB's `hypertable`, `chunk` and `continuous_agg` catalog tables. They are harmless; the dump restores.
+- A dump is only as new as its revision: check `alembic_version` in step 3. The `backup` service starts after `migrate` finishes, so a first dump is already at head.
+- To rehearse the whole compose stack locally, copy `docker-compose.prod.yml`, change the project `name`, host ports (5432, 80, 443, 3000) and the `./backups`/`./secrets` mounts,
+  use `DOMAIN=localhost` (Caddy issues an internal certificate, use `curl -k`) and a dummy `ENCRYPTION_KEY`. The ghcr images are **amd64 only**: on Apple Silicon add
+  `platform: linux/amd64` and expect a slow first request (about 12 s) under emulation.
 
 ## Undo a sync
 
