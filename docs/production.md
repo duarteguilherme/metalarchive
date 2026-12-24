@@ -1,7 +1,7 @@
 # Production deployment
 
 Single VPS, docker compose, images from ghcr (built by `.github/workflows/ci.yml`).
-Local dev is covered in [environments.md](environments.md); this is the prod stack.
+Local dev is covered in [environments.md](environments.md); this is the prod stack. Step-by-step procedures: [runbook.md](runbook.md).
 
 ## What runs
 
@@ -51,12 +51,13 @@ it refuses and exits non-zero (so the backend does not start). The schema it cre
 dc="docker compose --env-file .env.prod -f docker-compose.prod.yml"
 $dc pull && $dc up -d                       # deploy a new image tag (set IMAGE_TAG in .env.prod to pin)
 $dc logs -f backend
-$dc exec backend curl -X POST localhost:8001/api/updater/update   # updater endpoints are blocked publicly
+# updater endpoints are blocked publicly; trigger them from inside (the image has no curl):
+$dc exec backend python -c "import urllib.request as u; print(u.urlopen(u.Request('http://localhost:8001/api/updater/update', method='POST')).status)"
 ssh -L 3000:localhost:3000 <host>           # Grafana at http://localhost:3000 (admin / GRAFANA_ADMIN_PASSWORD)
 ssh -L 5433:localhost:5432 <host>           # prod database at localhost:5433
 ```
 
-Restore a backup: `pg_restore -d <db> --clean --if-exists backups/metrics_<ts>.dump` (into an empty or disposable database first).
+Restoring a backup: see [runbook.md](runbook.md#restore-from-a-backup) (restore into a fresh database and swap; in-place `--clean` is unreliable on the TimescaleDB image).
 
 ## Known gaps
 

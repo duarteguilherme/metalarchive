@@ -6,7 +6,7 @@
 	# - /api/updater/* triggers scrapes and recomputes (unauthenticated in the app)
 	# - /metrics is scraped by prometheus over the internal network
 	# Trigger updates on the server instead, e.g.
-	#   docker compose exec backend curl -X POST localhost:8001/api/updater/update
+	#   docker compose exec backend python -c "import urllib.request as u; u.urlopen(u.Request('http://localhost:8001/api/updater/update', method='POST'))"
 	@internal path /api/updater/* /metrics
 	respond @internal 404
 
