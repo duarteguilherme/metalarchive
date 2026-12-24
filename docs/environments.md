@@ -65,6 +65,18 @@ alembic upgrade head
 alembic revision --autogenerate -m "message"
 ```
 
+### After pulling or switching branches: migrate before the code runs
+
+`uvicorn --reload` watches the working directory, so the moment you pull or switch to a branch that changes `storage_client/models.py`, the running backend (and its 15-minute scheduled scrape) starts using the new schema. If the dev database hasn't been migrated yet, endpoints return 500 and every scheduled scrape fails, leaving a gap in the snapshots that can't be backfilled (this happened once, for about 2½ hours).
+
+Do this instead:
+
+1. Check whether the branch adds migrations: `git diff --stat HEAD..<branch> -- alembic/versions`.
+2. If it does, stop the backend (or work in a separate git worktree, so the watched directory doesn't change), back up the dev DB (`pg_dump -Fc`, see `docs/runbook.md`), and run `alembic upgrade head`.
+3. Only then start or reload the backend on the new code.
+
+`alembic current` should print the same revision as `alembic heads`; if it doesn't, the DB is behind the code.
+
 ## Env files
 
 | File | `DB_HOST` | Used by |
