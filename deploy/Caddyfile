@@ -2,6 +2,14 @@
 {$DOMAIN} {
 	encode zstd gzip
 
+	# The app itself has no authentication, so everything (dashboard, API, media)
+	# sits behind HTTP basic auth. Caddy evaluates this before the routes below,
+	# so unauthenticated clients get 401 even for the operator paths.
+	# BASIC_AUTH_HASH is a bcrypt hash: `docker run --rm caddy:2-alpine caddy hash-password`
+	basic_auth {
+		{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+	}
+
 	# Operator-only endpoints must not be reachable from the internet:
 	# - /api/updater/* triggers scrapes and recomputes (unauthenticated in the app)
 	# - /metrics is scraped by prometheus over the internal network
