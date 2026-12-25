@@ -17,7 +17,7 @@ What has not been run on a real host: public DNS and a Let's Encrypt certificate
 
 Contents: [Health check](#health-check) · [First deploy](#first-deploy) · [Deploy a new version](#deploy-a-new-version) · [Trigger a scrape](#trigger-a-scrape-by-hand) ·
 [First sync: seed prod with dev history](#first-sync-seed-prod-with-dev-history) · [Routine sync](#routine-sync) · [Restore from a backup](#restore-from-a-backup) ·
-[Restore drill](#restore-drill-rehearse-on-a-throwaway-instance) · [Undo a sync](#undo-a-sync) · [Troubleshooting](#troubleshooting)
+[Restore drill](#restore-drill-rehearse-on-a-throwaway-instance) · [Off-host backups](#off-host-backups-pull-to-your-mac) · [Undo a sync](#undo-a-sync) · [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -202,6 +202,55 @@ Notes from the rehearsals:
 - To rehearse the whole compose stack locally, copy `docker-compose.prod.yml`, change the project `name`, host ports (5432, 80, 443, 3000) and the `./backups`/`./secrets` mounts,
   use `DOMAIN=localhost` (Caddy issues an internal certificate, use `curl -k`) and a dummy `ENCRYPTION_KEY`. The ghcr images are **amd64 only**: on Apple Silicon add
   `platform: linux/amd64` and expect a slow first request (about 12 s) under emulation.
+
+## Off-host backups (pull to your Mac)
+
+The `backup` service keeps dumps on the VPS disk, which does not survive losing the VPS. `deploy/pull-backups.sh` runs on your Mac and **pulls** new dumps over SSH,
+so the VPS holds no credentials for the backup host: a compromised VPS cannot delete or alter the copies. Each dump is verified before it is kept, and retention is tiered:
+newest dump per day for 14 days, per ISO week for 8 weeks, per month for 12 months (about 35 dumps, under 1 GB at today's size).
+The dumps contain post text and the whole subscriber history in plaintext: keep them on an encrypted disk (FileVault).
+
+**1. On the VPS: a read-only user.** `rrsync` limits the key to reading the backups directory (in rsync 3.2.5 and later it is a Python script, so the VPS needs `python3`).
+
+```bash
+sudo apt install rsync python3
+sudo adduser --disabled-password --gecos '' backup-reader
+sudo -u backup-reader mkdir -p ~backup-reader/.ssh
+# paste the public key from step 2; adjust the rrsync path (`which rrsync`) and the backups directory
+echo 'restrict,command="/usr/bin/rrsync -ro /srv/metalarchive/backups" ssh-ed25519 AAAA... metalarchive-backup-pull' \
+  | sudo -u backup-reader tee ~backup-reader/.ssh/authorized_keys
+sudo chmod 600 ~backup-reader/.ssh/authorized_keys
+ls -ld /srv/metalarchive/backups && ls -l /srv/metalarchive/backups | head -3   # directory and dumps must be world-readable (0755 / 0644)
+```
+
+**2. On your Mac: key, first connection, first pull.**
+
+```bash
+ssh-keygen -t ed25519 -N '' -f ~/.ssh/metalarchive_backup -C metalarchive-backup-pull   # no passphrase: it runs unattended, and the VPS side limits it to reading
+cat ~/.ssh/metalarchive_backup.pub                                                      # -> step 1
+ssh -i ~/.ssh/metalarchive_backup -o IdentitiesOnly=yes backup-reader@<vps>             # accepts the host key; "rrsync error: ... does not run rsync" is the expected answer
+
+export BACKUP_SSH_TARGET=backup-reader@<vps> BACKUP_SSH_KEY=~/.ssh/metalarchive_backup
+deploy/pull-backups.sh            # first run fetches everything the VPS still has
+deploy/pull-backups.sh --status   # exit 0 = last successful pull is under BACKUP_MAX_AGE_HOURS (default 36) old
+```
+
+**3. Schedule it.** Copy `deploy/com.metalarchive.pull-backups.plist.example` to `~/Library/LaunchAgents/com.metalarchive.pull-backups.plist`, fill in your user, host and paths,
+and `launchctl bootstrap gui/$(id -u) <that file>`. It runs at 04:30 and 16:30; a run missed while the Mac slept happens on wake. The log is `~/Library/Logs/metalarchive-pull-backups.log`.
+With `BACKUP_NOTIFY=1` a failed run shows a macOS notification. Add `deploy/pull-backups.sh --status` to anything you already look at (a shell prompt, a weekly reminder):
+a Mac that is off for days is the main way this setup silently stops protecting you.
+
+**What it does and does not do**
+- Only completed dumps are fetched (`*.tmp` files are in progress). Files are downloaded to `.incoming/`, checked (non-empty, `PGDMP` header, and `pg_restore --list` if installed) and only then moved next to the others.
+- A dump that fails verification is moved to `quarantine/`, the run exits 1 and **no** `last_success` is recorded, but newer good dumps are still stored. It is retried every run while it exists on the VPS.
+  To acknowledge a known-bad dump, `echo <file name> >> ~/metalarchive-backups/seen.txt`.
+- Names that were pruned are remembered in `seen.txt`, so they are not fetched again. Retention only ever deletes `metrics_<timestamp>.dump` files in the local directory.
+- Not covered: the `media` volume and Grafana state (dashboards edited in the UI). Media comes back with `python -m sync pull` from a dev instance that has it, or copy the volume by hand.
+- Restoring from a pulled dump is the same as any other: [Restore drill](#restore-drill-rehearse-on-a-throwaway-instance), then [Restore from a backup](#restore-from-a-backup).
+
+Verified (2026-12-25, against a container acting as the VPS with a restricted `rrsync -ro` key, Mac `openrsync` as the client): first and repeat pulls, `.tmp` skipped,
+corrupt / empty / non-pg_dump files quarantined without blocking the good one, unreachable host, stale `--status`, pruned dumps not re-fetched, concurrent run refused,
+and that the key can neither write, escape the directory, nor open a shell. *(Not exercised: a real VPS and the launchd schedule on your Mac.)*
 
 ## Undo a sync
 
