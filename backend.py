@@ -39,6 +39,7 @@ from api.updater import update_data
 
 from environment.media import MEDIA_PATH, MEDIA_URL_PREFIX
 from metrics.middleware import MetricsMiddleware
+from metrics.freshness import register_freshness_collector
 from storage_client.db_sync import SessionLocal
 
 # from storage_client.models import SessionLocal
@@ -92,6 +93,7 @@ app.add_middleware(
 )
 
 app.add_middleware(MetricsMiddleware)
+register_freshness_collector()
 
 # @app.on_event('startup')
 # def init_data():

@@ -17,7 +17,7 @@ What has not been run on a real host: public DNS and a Let's Encrypt certificate
 
 Contents: [Health check](#health-check) · [First deploy](#first-deploy) · [Deploy a new version](#deploy-a-new-version) · [Trigger a scrape](#trigger-a-scrape-by-hand) ·
 [First sync: seed prod with dev history](#first-sync-seed-prod-with-dev-history) · [Routine sync](#routine-sync) · [Restore from a backup](#restore-from-a-backup) ·
-[Restore drill](#restore-drill-rehearse-on-a-throwaway-instance) · [Off-host backups](#off-host-backups-pull-to-your-mac) · [Undo a sync](#undo-a-sync) · [Troubleshooting](#troubleshooting)
+[Restore drill](#restore-drill-rehearse-on-a-throwaway-instance) · [Off-host backups](#off-host-backups-pull-to-your-mac) · [Alerts](#alerts-stalled-scraper-backend-down-host-down) · [Undo a sync](#undo-a-sync) · [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -255,6 +255,36 @@ Verified (2026-12-25, against a container acting as the VPS with a restricted `r
 corrupt / empty / non-pg_dump files quarantined without blocking the good one, unreachable host, stale `--status`, pruned dumps not re-fetched, concurrent run refused,
 and that the key can neither write, escape the directory, nor open a shell. *(Not exercised: a real VPS and the launchd schedule on your Mac.)*
 
+## Alerts (stalled scraper, backend down, host down)
+
+Prometheus evaluates `deploy/alerts.yml`; Alertmanager sends notifications to a Telegram bot and pings an external heartbeat URL. All three settings are required in `.env.prod`
+(the stack refuses to start without them): `ALERT_TELEGRAM_BOT_TOKEN`, `ALERT_TELEGRAM_CHAT_ID`, `ALERT_HEARTBEAT_URL`.
+
+| Alert | Fires when | Usually means |
+|---|---|---|
+| `ScrapeStale` | newest **own** batch run is older than 1 h (for 5 min) | Telegram session revoked or wrong `ENCRYPTION_KEY`, scheduler crashed, database errors: `$dc logs --tail 200 backend` |
+| `NeverScraped` | backend and DB are fine but there is no own run, for 1 h | fresh deploy whose first scrape never succeeded |
+| `FreshnessQueryFailing` | the backend cannot query the database for 10 min | db container down or unreachable |
+| `BackendDown` | Prometheus cannot scrape `/metrics` for 5 min | backend container down or crashing |
+| `Watchdog` | always (never notifies you) | forwarded to the heartbeat URL every 5 min; **when the pings stop, the heartbeat service alerts you**: host or monitoring stack is down |
+
+Only this environment's own scrapes count: runs pulled in by `python -m sync` carry an `origin` and are ignored, so syncing a peer's newer data cannot hide a stalled scheduler.
+The gauge is `smmetrics_last_scrape_timestamp_seconds` (computed from the database on every `/metrics` request); `smmetrics_freshness_query_ok` is 0 when that query fails.
+
+**Set up once**
+1. Telegram: message `@BotFather` -> `/newbot`, copy the token. This bot only sends alerts; it has nothing to do with the scraper's session. Send your new bot any message
+   (or add it to a group and write there), then open `https://api.telegram.org/bot<token>/getUpdates` and read `chat.id` (an integer, negative for groups).
+2. Heartbeat: create a check at healthchecks.io (or similar) with period 5 min and grace 10-15 min, notifications to you, and copy its ping URL.
+3. Put the three values in `.env.prod`, `$dc up -d`. Test the whole path without waiting for a failure: `$dc stop backend` and wait ~10 min for `BackendDown`
+   (then `$dc start backend`; you get a RESOLVED message within about 5 min). Alertmanager's UI is on `127.0.0.1:9093` (SSH tunnel) to see or silence alerts.
+
+**Changing the rules:** `deploy/alerts_test.yml` holds unit tests. Run them after every edit:
+`docker run --rm --entrypoint promtool -v "$PWD/deploy:/d" prom/prometheus:v3.5.0 test rules /d/alerts_test.yml`.
+
+Verified (2026-12-25): rules by `promtool test rules` (healthy, stalled, never scraped, backend down, DB unreachable, plus mutation checks); end to end with the real Prometheus and Alertmanager
+containers from this compose file, the new backend on a database whose newest own run was 3 h old, and a local stand-in for Telegram and the heartbeat service: the ALERT message arrived with the right text,
+heartbeat pings arrived every 5 min, and a fresh run produced RESOLVED about 5 min later (the `group_interval`). *(Not exercised: the real Telegram API and a real heartbeat service.)*
+
 ## Undo a sync
 
 A pull is one transaction, so a *failed* pull needs no cleanup. To undo a *completed* one, restore the `pre_sync_<target>_from_<peer>_<timestamp>.dump` that it wrote
@@ -267,7 +297,7 @@ into `backups/` (on the machine that ran the CLI) using the procedure above, aga
 |---|---|---|
 | `migrate` exits non-zero: "database has tables … but no alembic_version" | Database was created some other way | Stamp it (`$dc run --rm migrate alembic stamp <revision>`) if its schema is known, or restore a dump. Do not let it guess. |
 | Backend stays down, `migrate` log shows an error | Failed migration | `$dc logs migrate`; fix forward, or roll back to the previous image **and** restore the pre-release dump ([Deploy](#deploy-a-new-version)). |
-| `as_of` is stale | Scraper failing | `$dc logs --tail 200 backend`. Telegram errors (`AUTH_KEY_DUPLICATED`, revoked session) mean the session was used elsewhere: create a new one ([First deploy](#first-deploy) step 2). Decrypt errors: wrong `ENCRYPTION_KEY` for the `.enc` file. |
+| `as_of` is stale (you should have received a `ScrapeStale` message: [Alerts](#alerts-stalled-scraper-backend-down-host-down)) | Scraper failing | `$dc logs --tail 200 backend`. Telegram errors (`AUTH_KEY_DUPLICATED`, revoked session) mean the session was used elsewhere: create a new one ([First deploy](#first-deploy) step 2). Decrypt errors: wrong `ENCRYPTION_KEY` for the `.enc` file. |
 | Caddy serves no certificate / browser TLS error *(not yet exercised)* | DNS not pointing at the host, or 80/443 blocked | `$dc logs caddy`; check `dig $DOMAIN`, firewall, that nothing else binds 80/443. Let's Encrypt rate limits apply to repeated failures; use `DOMAIN=localhost` to debug the stack meanwhile. |
 | Browser keeps asking for a password / 401 on every call | Wrong `BASIC_AUTH_USER`/password, or `BASIC_AUTH_HASH` was not single-quoted in `.env.prod` (the `$` parts get interpolated and the hash is mangled) | `$dc exec caddy printenv BASIC_AUTH_HASH` should start with `$2a$14$` and be 60 characters. Regenerate with `caddy hash-password`. |
 | Dashboard loads but shows no data / network errors | Frontend pointing at the wrong API | `curl -u "$BASIC_AUTH_USER:<password>" https://$DOMAIN/config.json` should be `{"apiBaseUrl": ""}` (same origin). Fix `API_BASE_URL` in `.env.prod`, `$dc up -d frontend`. |

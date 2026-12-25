@@ -1,0 +1,51 @@
+groups:
+  - name: metalarchive
+    rules:
+      # Always firing. Alertmanager forwards it to the external heartbeat URL every few
+      # minutes; when the pings stop, the heartbeat service tells you the whole host (or
+      # Prometheus/Alertmanager) is down, which in-stack alerts cannot report.
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: heartbeat
+        annotations:
+          summary: "Alerting pipeline is alive"
+
+      # The scheduler scrapes every 15 minutes. 1 hour = four missed runs.
+      # Only this environment's own scrapes count (see metrics/freshness.py).
+      - alert: ScrapeStale
+        expr: time() - smmetrics_last_scrape_timestamp_seconds > 3600
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No Telegram scrape for {{ $value | humanizeDuration }}"
+          description: "The newest own batch run is older than 1h. Check `docker compose logs --tail 200 backend` (Telegram session revoked? ENCRYPTION_KEY? database?). See docs/runbook.md, Troubleshooting."
+
+      # A fresh deploy has no runs yet; give the first scrape an hour before complaining.
+      - alert: NeverScraped
+        expr: absent(smmetrics_last_scrape_timestamp_seconds) and on() smmetrics_freshness_query_ok == 1
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: "The database has no scrape from this environment"
+          description: "The backend is up and can read the database, but there is no batch run of its own. The scheduler is not producing runs."
+
+      - alert: FreshnessQueryFailing
+        expr: smmetrics_freshness_query_ok == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The backend cannot read the database"
+          description: "The scrape-freshness query fails, so staleness cannot be judged. Check the db container and backend logs."
+
+      - alert: BackendDown
+        expr: up{job="backend"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus cannot scrape the backend"
+          description: "The backend container is down or not answering /metrics."
