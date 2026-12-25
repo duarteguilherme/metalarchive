@@ -94,6 +94,9 @@ services:
       - "443:443/udp"
     environment:
       DOMAIN: ${DOMAIN}
+      # required: the app has no login of its own, Caddy gates everything (see deploy/Caddyfile)
+      BASIC_AUTH_USER: ${BASIC_AUTH_USER:?set BASIC_AUTH_USER in .env.prod}
+      BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:?set BASIC_AUTH_HASH in .env.prod (caddy hash-password)}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

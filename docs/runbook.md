@@ -26,7 +26,7 @@ Contents: [Health check](#health-check) · [First deploy](#first-deploy) · [Dep
 ```bash
 $dc ps                                              # everything Up; `migrate` exited 0
 $dc logs migrate | tail -3                          # "[migrate] done"
-curl -s https://$DOMAIN/api/reports/freshness       # {"as_of": "..."}: time of the newest scrape
+curl -s -u "$BASIC_AUTH_USER:<password>" https://$DOMAIN/api/reports/freshness       # {"as_of": "..."}: time of the newest scrape
 ls -lh backups | tail -3                            # a recent dump exists
 ```
 
@@ -44,6 +44,9 @@ Prerequisites: a VPS with Docker + the compose plugin, a domain whose A/AAAA rec
    mkdir -p secrets backups
    ```
    Use a URL-safe `DB_PASSWORD` (letters, digits, `-_.~`): it is embedded in connection URLs.
+   Set the site login too: the app has no authentication of its own, Caddy gates everything with basic auth and the stack refuses to start without it.
+   `docker run --rm -it caddy:2-alpine caddy hash-password` prints a bcrypt hash; put it in `.env.prod` as `BASIC_AUTH_HASH='...'` **in single quotes** (it contains `$`),
+   with `BASIC_AUTH_USER`. Use a long random password (Caddy does not rate-limit attempts). Keep the plaintext in your password manager.
 2. **Create prod's own Telegram session** (never copy dev's: Telegram can revoke a session used from two IPs). On your laptop, log in once with
    Telethon using prod's `TELEGRAM_API_ID`/`HASH`/phone to produce `secrets/stats_session.session`, then `python encryption_script.py`.
    It prints a key: that is `ENCRYPTION_KEY` for `.env.prod`. Copy only `stats_session.session.enc` to the server's `./secrets/`; delete the plaintext session.
@@ -69,7 +72,7 @@ CI publishes `latest` and `sha-<short>` for every merge to `master` (and the ver
 git pull
 $dc pull
 $dc up -d            # `migrate` runs first; the backend starts only if it succeeds
-$dc ps && curl -s https://$DOMAIN/api/reports/freshness
+$dc ps && curl -s -u "$BASIC_AUTH_USER:<password>" https://$DOMAIN/api/reports/freshness
 ```
 
 Take a manual dump first if the release contains a migration: `$dc exec backup pg_dump -Fc -f /backups/manual_$(date +%Y%m%d_%H%M).dump` (the `backup` service has the connection settings).
@@ -189,7 +192,7 @@ Then run the real backend against the restored copy and compare it with the live
 LOG_PATH=. uvicorn backend:app --port 8012 --env-file <env file for the drill>
 for p in /api/reports/freshness /api/reports/summary /api/posts/posts /api/reports/top \
          '/api/subscribers/count-over-time?period=weekly' /api/subscribers/lifecycle; do
-  [ "$(curl -s "http://127.0.0.1:8012$p" | md5sum)" = "$(curl -s "https://$DOMAIN$p" | md5sum)" ] && echo "same $p" || echo "DIFFERS $p"
+  [ "$(curl -s "http://127.0.0.1:8012$p" | md5sum)" = "$(curl -s -u "$BASIC_AUTH_USER:<password>" "https://$DOMAIN$p" | md5sum)" ] && echo "same $p" || echo "DIFFERS $p"
 done
 ```
 
@@ -200,7 +203,7 @@ Notes from the rehearsals:
 - `pg_dump` prints "circular foreign-key constraints" warnings for TimescaleDB's `hypertable`, `chunk` and `continuous_agg` catalog tables. They are harmless; the dump restores.
 - A dump is only as new as its revision: check `alembic_version` in step 3. The `backup` service starts after `migrate` finishes, so a first dump is already at head.
 - To rehearse the whole compose stack locally, copy `docker-compose.prod.yml`, change the project `name`, host ports (5432, 80, 443, 3000) and the `./backups`/`./secrets` mounts,
-  use `DOMAIN=localhost` (Caddy issues an internal certificate, use `curl -k`) and a dummy `ENCRYPTION_KEY`. The ghcr images are **amd64 only**: on Apple Silicon add
+  use `DOMAIN=localhost` (Caddy issues an internal certificate, use `curl -k`), a dummy `ENCRYPTION_KEY` and a throwaway `BASIC_AUTH_HASH`. The ghcr images are **amd64 only**: on Apple Silicon add
   `platform: linux/amd64` and expect a slow first request (about 12 s) under emulation.
 
 ## Off-host backups (pull to your Mac)
@@ -266,7 +269,8 @@ into `backups/` (on the machine that ran the CLI) using the procedure above, aga
 | Backend stays down, `migrate` log shows an error | Failed migration | `$dc logs migrate`; fix forward, or roll back to the previous image **and** restore the pre-release dump ([Deploy](#deploy-a-new-version)). |
 | `as_of` is stale | Scraper failing | `$dc logs --tail 200 backend`. Telegram errors (`AUTH_KEY_DUPLICATED`, revoked session) mean the session was used elsewhere: create a new one ([First deploy](#first-deploy) step 2). Decrypt errors: wrong `ENCRYPTION_KEY` for the `.enc` file. |
 | Caddy serves no certificate / browser TLS error *(not yet exercised)* | DNS not pointing at the host, or 80/443 blocked | `$dc logs caddy`; check `dig $DOMAIN`, firewall, that nothing else binds 80/443. Let's Encrypt rate limits apply to repeated failures; use `DOMAIN=localhost` to debug the stack meanwhile. |
-| Dashboard loads but shows no data / network errors | Frontend pointing at the wrong API | `curl https://$DOMAIN/config.json` should be `{"apiBaseUrl": ""}` (same origin). Fix `API_BASE_URL` in `.env.prod`, `$dc up -d frontend`. |
+| Browser keeps asking for a password / 401 on every call | Wrong `BASIC_AUTH_USER`/password, or `BASIC_AUTH_HASH` was not single-quoted in `.env.prod` (the `$` parts get interpolated and the hash is mangled) | `$dc exec caddy printenv BASIC_AUTH_HASH` should start with `$2a$14$` and be 60 characters. Regenerate with `caddy hash-password`. |
+| Dashboard loads but shows no data / network errors | Frontend pointing at the wrong API | `curl -u "$BASIC_AUTH_USER:<password>" https://$DOMAIN/config.json` should be `{"apiBaseUrl": ""}` (same origin). Fix `API_BASE_URL` in `.env.prod`, `$dc up -d frontend`. |
 | Images 404 in the dashboard | Media volume empty | Expected until posts are scraped or media is copied ([First sync](#first-sync-seed-prod-with-dev-history)). |
 | `docker compose pull`: "denied" | Not logged in to ghcr, or packages not linked to the repo | `docker login ghcr.io`; link the packages (First deploy step 5). |
 | sync: `schema versions differ` | One side is behind | `alembic upgrade head` on the older one (prod does it on `up`), then retry. |
