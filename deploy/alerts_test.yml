@@ -1,0 +1,111 @@
+# Run: docker run --rm --entrypoint promtool -v "$PWD/deploy:/d" prom/prometheus:v3.5.0 test rules /d/alerts_test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: healthy scraper, newest run always ~15 min old -> no alerts except Watchdog
+    interval: 1m
+    input_series:
+      # value follows the clock minus 900s: "last scrape was 15 minutes ago", forever
+      - series: 'smmetrics_last_scrape_timestamp_seconds'
+        values: '0+60x240'
+      - series: 'smmetrics_freshness_query_ok'
+        values: '1x240'
+      - series: 'up{job="backend"}'
+        values: '1x240'
+    alert_rule_test:
+      - eval_time: 200m
+        alertname: ScrapeStale
+        exp_alerts: []
+      - eval_time: 200m
+        alertname: NeverScraped
+        exp_alerts: []
+      - eval_time: 200m
+        alertname: Watchdog
+        exp_alerts:
+          - exp_labels: {severity: heartbeat}
+            exp_annotations: {summary: "Alerting pipeline is alive"}
+
+  - name: scraper stalls at t=1000s -> ScrapeStale only after 1h + 5m
+    interval: 1m
+    input_series:
+      - series: 'smmetrics_last_scrape_timestamp_seconds'
+        values: '1000x300'
+      - series: 'smmetrics_freshness_query_ok'
+        values: '1x300'
+      - series: 'up{job="backend"}'
+        values: '1x300'
+    alert_rule_test:
+      - eval_time: 60m          # age 2600s: still fine
+        alertname: ScrapeStale
+        exp_alerts: []
+      - eval_time: 80m          # age 3800s: over 1h, but only for 3 minutes (needs 5)
+        alertname: ScrapeStale
+        exp_alerts: []
+      - eval_time: 90m          # age 4400s, for > 5m
+        alertname: ScrapeStale
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "No Telegram scrape for 1h 13m 20s"
+              description: "The newest own batch run is older than 1h. Check `docker compose logs --tail 200 backend` (Telegram session revoked? ENCRYPTION_KEY? database?). See docs/runbook.md, Troubleshooting."
+
+  - name: fresh deploy with no runs yet -> NeverScraped after 1h, not before
+    interval: 1m
+    input_series:
+      - series: 'smmetrics_freshness_query_ok'
+        values: '1x200'
+      - series: 'up{job="backend"}'
+        values: '1x200'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: NeverScraped
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: NeverScraped
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "The database has no scrape from this environment"
+              description: "The backend is up and can read the database, but there is no batch run of its own. The scheduler is not producing runs."
+
+  - name: backend down -> BackendDown, but no NeverScraped / ScrapeStale noise
+    interval: 1m
+    input_series:
+      - series: 'up{job="backend"}'
+        values: '0x200'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BackendDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: backend}
+            exp_annotations:
+              summary: "Prometheus cannot scrape the backend"
+              description: "The backend container is down or not answering /metrics."
+      - eval_time: 150m
+        alertname: NeverScraped
+        exp_alerts: []
+      - eval_time: 150m
+        alertname: ScrapeStale
+        exp_alerts: []
+
+  - name: database unreachable from the backend -> FreshnessQueryFailing after 10m
+    interval: 1m
+    input_series:
+      - series: 'smmetrics_freshness_query_ok'
+        values: '0x60'
+      - series: 'up{job="backend"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: FreshnessQueryFailing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: FreshnessQueryFailing
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "The backend cannot read the database"
+              description: "The scrape-freshness query fails, so staleness cannot be judged. Check the db container and backend logs."

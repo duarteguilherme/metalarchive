@@ -1,0 +1,33 @@
+# Template: deploy/alertmanager-entrypoint.sh fills the __PLACEHOLDERS__ from the
+# environment at container start (Alertmanager cannot read env vars itself).
+route:
+  receiver: telegram
+  group_by: ["alertname"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: ['alertname="Watchdog"']
+      receiver: heartbeat
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 5m
+
+receivers:
+  - name: telegram
+    telegram_configs:
+      - api_url: "__TELEGRAM_API_URL__"
+        bot_token: "__TELEGRAM_BOT_TOKEN__"
+        chat_id: __TELEGRAM_CHAT_ID__
+        send_resolved: true
+        parse_mode: ""
+        message: |-
+          {{ range .Alerts }}{{ if eq .Status "firing" }}ALERT{{ else }}RESOLVED{{ end }} [{{ .Labels.severity }}] {{ .Labels.alertname }}
+          {{ .Annotations.summary }}
+          {{ .Annotations.description }}
+          {{ end }}
+
+  - name: heartbeat
+    webhook_configs:
+      - url: "__HEARTBEAT_URL__"
+        send_resolved: false

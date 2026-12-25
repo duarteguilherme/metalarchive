@@ -17,6 +17,7 @@ volumes:
   caddy_config:
   prometheus_data:
   grafana_data:
+  alertmanager_data:
 
 x-backend-env: &backend-env
   DB_USER: ${DB_USER}
@@ -109,11 +110,31 @@ services:
     networks: [monitoring]
     volumes:
       - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.retention.time=60d"
       - "--storage.tsdb.wal-compression"
+    depends_on: [alertmanager]
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    restart: unless-stopped
+    networks: [monitoring]
+    ports:
+      - "127.0.0.1:9093:9093" # SSH-tunnel only, to look at / silence alerts
+    environment:
+      # required: a stalled scraper must reach you (docs/runbook.md, "Alerts")
+      ALERT_TELEGRAM_BOT_TOKEN: ${ALERT_TELEGRAM_BOT_TOKEN:?set ALERT_TELEGRAM_BOT_TOKEN in .env.prod}
+      ALERT_TELEGRAM_CHAT_ID: ${ALERT_TELEGRAM_CHAT_ID:?set ALERT_TELEGRAM_CHAT_ID in .env.prod}
+      ALERT_HEARTBEAT_URL: ${ALERT_HEARTBEAT_URL:?set ALERT_HEARTBEAT_URL in .env.prod}
+      ALERT_TELEGRAM_API_URL: ${ALERT_TELEGRAM_API_URL:-https://api.telegram.org}
+    volumes:
+      - ./deploy/alertmanager.yml:/etc/alertmanager/alertmanager.yml.tmpl:ro
+      - ./deploy/alertmanager-entrypoint.sh:/entrypoint.sh:ro
+      - alertmanager_data:/alertmanager
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
 
   grafana:
     image: grafana/grafana:12.1.0

@@ -14,7 +14,8 @@ Local dev is covered in [environments.md](environments.md); this is the prod sta
 | `backend` | internal | gunicorn/uvicorn; scheduler polls Telegram every 15 min. |
 | `migrate` | one-shot | `python -m db.migrate` before the backend starts (see below). |
 | `db` | `127.0.0.1:5432` | TimescaleDB 2.22 / pg15 (includes pgvector), same as dev. |
-| `prometheus` | internal | scrapes `backend:8001/metrics`. |
+| `prometheus` | internal | scrapes `backend:8001/metrics`; evaluates `deploy/alerts.yml`. |
+| `alertmanager` | `127.0.0.1:9093` | sends alerts to a Telegram bot and a heartbeat URL (required settings, see [runbook.md](runbook.md#alerts-stalled-scraper-backend-down-host-down)). |
 | `grafana` | `127.0.0.1:3000` | private; reach it through an SSH tunnel. |
 | `backup` | none | `pg_dump -Fc` into `./backups` every `BACKUP_INTERVAL_HOURS`, pruned after `BACKUP_RETENTION_DAYS`. |
 
