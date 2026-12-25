@@ -129,10 +129,12 @@ def get_last_post(period: str = "daily", db: Session = Depends(get_db)):
         }
     title = db.query(PostHeader.title).filter(PostHeader.post_id == published.post_id).scalar()
     # Metrics are per-batch snapshots; the newest one is the current count.
+    # "Newest" is by run timestamp: run ids are not chronological once runs are synced in.
     latest = (
         db.query(PostMetric.views, PostMetric.reactions, PostMetric.comments)
+        .join(BatchRun, BatchRun.id == PostMetric.run_id)
         .filter(PostMetric.post_id == published.post_id)
-        .order_by(PostMetric.run_id.desc())
+        .order_by(BatchRun.timestamp.desc(), BatchRun.id.desc())
         .first()
     )
     result = {

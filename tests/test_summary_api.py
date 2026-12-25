@@ -122,3 +122,25 @@ def test_last_post_without_posts(client, db_session):
         "views": None, "reactions": None, "comments": None,
         "views_change": None, "reactions_change": None, "comments_change": None,
     }
+
+
+def test_last_post_uses_newest_snapshot_by_timestamp_not_run_id(client, db_session):
+    # After a sync, run ids are not chronological: id=1 is the newest scrape here.
+    db_session.add(Post(id=1, text="Post"))
+    db_session.add_all([
+        BatchRun(id=1, timestamp=datetime(2026, 1, 12)),
+        BatchRun(id=2, timestamp=datetime(2026, 1, 10)),
+        BatchRun(id=3, timestamp=datetime(2026, 1, 11)),
+    ])
+    published = datetime(2026, 1, 9, 8, 0)
+    db_session.add_all([
+        PostMetric(post_id=1, run_id=1, timestamp=published, views=90, reactions=9, comments=3),
+        PostMetric(post_id=1, run_id=2, timestamp=published, views=50, reactions=5, comments=1),
+        PostMetric(post_id=1, run_id=3, timestamp=published, views=70, reactions=7, comments=2),
+    ])
+    db_session.commit()
+
+    body = client.get("/api/reports/last-post?period=daily").json()
+    assert (body["views"], body["reactions"], body["comments"]) == (90, 9, 3)
+    # reference = newest run at least a day before the latest (id=3, Jan 11)
+    assert (body["views_change"], body["reactions_change"], body["comments_change"]) == (20, 2, 1)
