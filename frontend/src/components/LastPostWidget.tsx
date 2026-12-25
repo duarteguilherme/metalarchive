@@ -4,6 +4,7 @@ import { Card } from "./ui/card";
 import { SMMetricsClient } from "@/client/SMMetricsClient";
 import { LastPost } from "@/dto/BackendDataTypes";
 import { formatRelativeTime } from "@/utils/relativeTime";
+import { changeColor, formatChange } from "@/utils/change";
 
 const REFRESH_INTERVAL_MS = 30_000;
 const DAY_MS = 24 * 3600 * 1000;
@@ -15,20 +16,53 @@ function ageColor(elapsedMs: number): string {
   return "text-red-700";
 }
 
-export default function LastPostWidget({ client }: { client: SMMetricsClient }) {
+export function useLastPost(client: SMMetricsClient, period: string): LastPost | null {
   const [lastPost, setLastPost] = useState<LastPost | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-
   useEffect(() => {
-    const load = () => client.getLastPost().then(setLastPost);
+    const load = () => client.getLastPost(period).then(setLastPost);
     load();
-    // One timer drives both: re-fetch the post and re-render the relative age.
     const id = setInterval(() => {
-      setNow(Date.now());
       if (document.visibilityState === "visible") load();
     }, REFRESH_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [client]);
+  }, [client, period]);
+  return lastPost;
+}
+
+export function LastPostStatWidget({
+  title,
+  field,
+  lastPost,
+}: {
+  title: string;
+  field: "views" | "reactions" | "comments";
+  lastPost: LastPost | null;
+}) {
+  const value = lastPost?.[field];
+  const change = lastPost?.[`${field}_change`];
+  if (value === null || value === undefined) return null;
+  return (
+    <Card className="shadow-sm px-3 py-2">
+      <div className="text-xs text-gray-500">{title}</div>
+      <div className="flex items-baseline gap-2">
+        <Link to={`/posts/${lastPost!.post_id}`} className="text-xl font-bold leading-tight hover:underline">
+          {value.toLocaleString()}
+        </Link>
+        {change !== null && change !== undefined && (
+          <span className={`text-sm ${changeColor(change)}`}>{formatChange(change)}</span>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+export default function LastPostWidget({ lastPost }: { lastPost: LastPost | null }) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), REFRESH_INTERVAL_MS);
+    return () => clearInterval(id);
+  }, []);
 
   if (!lastPost?.published_at) return null;
 

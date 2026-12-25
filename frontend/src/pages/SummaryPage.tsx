@@ -8,20 +8,11 @@ import SubscriberLabel from "../components/SubscriberLabel";
 import { SMMetricsClient } from "@/client/SMMetricsClient";
 import Spinner from "../components/Spinner";
 import FreshnessWidget from "../components/FreshnessWidget";
-import LastPostWidget from "../components/LastPostWidget";
+import { changeColor, formatChange } from "@/utils/change";
+import LastPostWidget, { LastPostStatWidget, useLastPost } from "../components/LastPostWidget";
 
 // Same cadence as the other pages: data only changes with the ~15min scrape.
 const REFRESH_INTERVAL_MS = 60_000;
-
-function formatChange(change: number): string {
-  return change > 0 ? `+${change}` : `${change}`;
-}
-
-function changeColor(change: number): string {
-  if (change > 0) return "text-green-600";
-  if (change < 0) return "text-red-600";
-  return "text-gray-500";
-}
 
 function StatCard({ title, total, change }: { title: string; total: number; change?: number }) {
   return (
@@ -60,6 +51,7 @@ function SubscriberList({ title, rows, client }: { title: string; rows: Subscrib
 export default function SummaryPage(props: BasePageProperties) {
   const [period, setPeriod] = useState<Period>("daily");
   const [data, setData] = useState<Summary | null>(null);
+  const lastPost = useLastPost(props.metricsClient, period);
 
   const client = props.metricsClient;
 
@@ -80,7 +72,10 @@ export default function SummaryPage(props: BasePageProperties) {
       <h1 className="text-2xl font-bold mb-4">Summary</h1>
       <div className="flex flex-wrap gap-2 mb-3">
         <FreshnessWidget client={client} />
-        <LastPostWidget client={client} />
+        <LastPostWidget lastPost={lastPost} />
+        <LastPostStatWidget title="Last post views" field="views" lastPost={lastPost} />
+        <LastPostStatWidget title="Last post comments" field="comments" lastPost={lastPost} />
+        <LastPostStatWidget title="Last post likes" field="reactions" lastPost={lastPost} />
       </div>
       <PeriodSelector value={period} onChange={setPeriod} />
 
