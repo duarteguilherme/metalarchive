@@ -62,4 +62,4 @@ Restoring a backup: see [runbook.md](runbook.md#restore-from-a-backup) (restore 
 ## Known gaps
 
 - No authentication in the app or at Caddy: anyone who knows the domain can read the dashboard. Only operator endpoints are blocked.
-- Backups live on the same VPS; copy `./backups` off-host for real disaster recovery.
+- Backups live on the same VPS unless you set up the pull from your Mac: [runbook.md](runbook.md#off-host-backups-pull-to-your-mac). The `media` volume and Grafana state are not in the dumps.

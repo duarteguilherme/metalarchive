@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd job for the backup host (your Mac): pulls the VPS dumps once a day.
+  Copy to ~/Library/LaunchAgents/com.metalarchive.pull-backups.plist, replace every
+  YOU / path / host below, then:
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.metalarchive.pull-backups.plist
+    launchctl kickstart -k gui/$(id -u)/com.metalarchive.pull-backups     # run once now
+  Remove: launchctl bootout gui/$(id -u)/com.metalarchive.pull-backups
+  A calendar job that was missed because the Mac was asleep runs when it wakes.
+  See docs/runbook.md ("Off-host backups").
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.metalarchive.pull-backups</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>/Users/YOU/workspace/metalarchive/deploy/pull-backups.sh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <!-- homebrew first, so a current rsync and pg_restore are found -->
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>BACKUP_SSH_TARGET</key>
+    <string>backup-reader@YOUR-VPS-HOST</string>
+    <key>BACKUP_SSH_KEY</key>
+    <string>/Users/YOU/.ssh/metalarchive_backup</string>
+    <key>BACKUP_LOCAL_DIR</key>
+    <string>/Users/YOU/metalarchive-backups</string>
+    <key>BACKUP_NOTIFY</key>
+    <string>1</string>
+  </dict>
+  <!-- the VPS dumps every 24h by default; pulling at 04:30 and again at 16:30 tolerates a sleeping Mac -->
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Hour</key><integer>4</integer><key>Minute</key><integer>30</integer></dict>
+    <dict><key>Hour</key><integer>16</integer><key>Minute</key><integer>30</integer></dict>
+  </array>
+  <key>StandardOutPath</key>
+  <string>/Users/YOU/Library/Logs/metalarchive-pull-backups.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOU/Library/Logs/metalarchive-pull-backups.log</string>
+</dict>
+</plist>
